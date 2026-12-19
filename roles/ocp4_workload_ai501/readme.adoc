@@ -7,6 +7,7 @@ See `defaults/main.yml` for all variables and their descriptions.
 == What this role does
 
 . Pins the NVIDIA GPU driver version on the ClusterPolicy (`ocp4_workload_ai501_nvidia_driver_version`)
+. Pins the DCGM exporter version so RHOAI gets GPU metrics (`ocp4_workload_ai501_dcgm_exporter_version`)
 . Clones deploy-lab at `ocp4_workload_ai501_deploy_lab_ref` (branch or tag)
 . Installs the `ai501-base` Helm chart (RHOAI, RHCL and supporting operators, ArgoCD cluster namespaces)
 . Waits for all operator CSVs to reach `Succeeded`

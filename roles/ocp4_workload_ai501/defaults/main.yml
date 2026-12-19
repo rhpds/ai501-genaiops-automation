@@ -23,6 +23,12 @@ ocp4_workload_ai501_deploy_lab_repo_version: main
 # (595.91.07) crash-loops ("modprobe i2c_core"); 620.70.10 works.
 ocp4_workload_ai501_nvidia_driver_version: "620.70.10"
 
+# DCGM exporter image tag pinned on the GPU ClusterPolicy ("" keeps the operator
+# default). DCGM exporter 4.9.0 (GPU operator 26.7 default) renamed its metrics
+# with unit suffixes (DCGM_FI_DEV_GPU_UTIL_RATIO, ...); RHOAI 3.6 only keeps the
+# legacy names and drops all GPU metrics. 4.8.4 is the last version with legacy names.
+ocp4_workload_ai501_dcgm_exporter_version: "4.6.1-4.8.4-distroless"
+
 # Helm version installed into /tmp/<guid>/bin and used for all chart installs
 # (deploy-lab is tested with Helm 4)
 ocp4_workload_ai501_helm_version: v4.3.2
