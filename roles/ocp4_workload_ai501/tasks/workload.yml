@@ -135,7 +135,7 @@
     - keycloak
     - gitea-operator
     - kuadrant-system
-  retries: 30
+  retries: 180
   delay: 10
   until: >
     (r_namespace_csvs.resources | default([]) | length > 0) and
@@ -157,7 +157,7 @@
     - pipelines-console-plugin
     - gitops-plugin
   until: r_console_plugins.resources | default([]) | length > 0
-  retries: 30
+  retries: 180
   delay: 10
 
 - name: Get console operator configuration
@@ -203,7 +203,7 @@
     name: default-dsci
   register: r_dsci
   until: r_dsci.resources | default([]) | length > 0
-  retries: 30
+  retries: 180
   delay: 10
 
 - name: Patch DSCInitialization for tracing and monitoring configuration
@@ -250,7 +250,7 @@
                                            | selectattr('status', 'equalto', 'True')
                                            | list
     ) | length > 0
-  retries: 30
+  retries: 60
   delay: 30
 
 - name: Wait for the data-science OTel collector
@@ -261,8 +261,18 @@
     namespace: redhat-ods-monitoring
   register: r_ds_collector
   until: r_ds_collector.resources | default([]) | length > 0
-  retries: 30
+  retries: 180
   delay: 10
+  failed_when: false
+
+- name: Fail with a clear message if the data-science OTel collector is missing
+  when: r_ds_collector.resources | default([]) | length == 0
+  ansible.builtin.fail:
+    msg: >-
+      RHOAI did not create redhat-ods-monitoring/data-science-collector within 30 minutes.
+      Check: oc get monitorings.services.platform.opendatahub.io default-monitoring -o yaml
+      (an OTel webhook error about cert-manager means the OpenTelemetry operator does not
+      have CERT_MANAGER_AVAILABILITY=1 - see deploy-lab operators/templates/otel.yaml).
 
 # default 256Mi is too low with many students sending traces
 - name: Increase data-science OTel collector memory limit
