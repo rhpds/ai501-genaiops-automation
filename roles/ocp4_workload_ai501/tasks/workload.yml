@@ -79,6 +79,36 @@
             label_selectors:
               - app.kubernetes.io/component=nvidia-driver
 
+- name: Pin NVIDIA DCGM exporter version
+  when: ocp4_workload_ai501_dcgm_exporter_version | length > 0
+  block:
+    - name: Wait for the GPU ClusterPolicy (DCGM exporter pin)
+      kubernetes.core.k8s_info:
+        api_version: nvidia.com/v1
+        kind: ClusterPolicy
+      register: r_clusterpolicy_dcgm
+      until: r_clusterpolicy_dcgm.resources | default([]) | length > 0
+      retries: 60
+      delay: 10
+      failed_when: false
+
+    # The exporter daemonset uses RollingUpdate, so no pod restart is needed
+    - name: Patch ClusterPolicy DCGM exporter image
+      when: r_clusterpolicy_dcgm.resources | default([]) | length > 0
+      kubernetes.core.k8s:
+        state: present
+        merge_type: merge
+        definition:
+          apiVersion: nvidia.com/v1
+          kind: ClusterPolicy
+          metadata:
+            name: "{{ r_clusterpolicy_dcgm.resources[0].metadata.name }}"
+          spec:
+            dcgmExporter:
+              repository: nvcr.io/nvidia/k8s
+              image: dcgm-exporter
+              version: "{{ ocp4_workload_ai501_dcgm_exporter_version }}"
+
 - name: Clone deploy-lab git repository
   ansible.builtin.command:
     cmd: >-
