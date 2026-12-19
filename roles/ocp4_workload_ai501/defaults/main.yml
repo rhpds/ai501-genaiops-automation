@@ -23,6 +23,10 @@ ocp4_workload_ai501_deploy_lab_repo_version: main
 # (595.91.07) crash-loops ("modprobe i2c_core"); 620.70.10 works.
 ocp4_workload_ai501_nvidia_driver_version: "620.70.10"
 
+# Helm version installed into /tmp/<guid>/bin and used for all chart installs
+# (deploy-lab is tested with Helm 4)
+ocp4_workload_ai501_helm_version: v4.3.2
+
 # Helm install/upgrade timeout (applied to all chart installs)
 ocp4_workload_ai501_helm_timeout: 20m
 

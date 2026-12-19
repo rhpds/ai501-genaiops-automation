@@ -9,7 +9,7 @@
     state: directory
     mode: "0755"
 
-- name: Install helm if not present
+- name: Install Helm
   ansible.builtin.include_tasks: install_helm.yml
 
 - name: Get the OpenShift console route to discover apps domain
@@ -107,8 +107,8 @@
     cmd: "{{ item }}"
     chdir: "/tmp/{{ guid }}/deploy-lab/operators"
   loop:
-    - "helm dep up"
-    - "helm upgrade --install ai501-base . --namespace ai501 --create-namespace -f /tmp/{{ guid }}/ai501-base-values.yaml --timeout={{ ocp4_workload_ai501_helm_timeout }}"
+    - "{{ ocp4_workload_ai501_helm }} dependency update"
+    - "{{ ocp4_workload_ai501_helm }} upgrade --install ai501-base . --namespace ai501 --create-namespace -f /tmp/{{ guid }}/ai501-base-values.yaml --timeout={{ ocp4_workload_ai501_helm_timeout }}"
   register: r_ai501_base
   until: r_ai501_base.rc == 0
   retries: 3
@@ -186,8 +186,8 @@
     cmd: "{{ item }}"
     chdir: "/tmp/{{ guid }}/deploy-lab/toolings"
   loop:
-    - "helm dep up"
-    - "helm upgrade --install ai501-toolings . --namespace ai501 --timeout={{ ocp4_workload_ai501_helm_timeout }}"
+    - "{{ ocp4_workload_ai501_helm }} dependency update"
+    - "{{ ocp4_workload_ai501_helm }} upgrade --install ai501-toolings . --namespace ai501 --timeout={{ ocp4_workload_ai501_helm_timeout }}"
   register: r_ai501_toolings
   until: r_ai501_toolings.rc == 0
   ignore_errors: true
@@ -276,28 +276,13 @@
         path: /spec/resources/limits/memory
         value: 1Gi
 
-- name: Apply ConfigMap for user workload monitoring
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: ConfigMap
-      metadata:
-        name: user-workload-monitoring-config
-        namespace: openshift-user-workload-monitoring
-      data:
-        config.yaml: |
-          prometheus:
-            logLevel: debug
-            retention: 15d
-          alertmanager:
-            enabled: true
-            enableAlertmanagerConfig: true
+# user-workload-monitoring-config is owned by the ai501-base chart
+# (patching it here would make Helm 4 upgrades fail with a field conflict)
 
 - name: Install ai501-student-content Helm chart
   ansible.builtin.command:
     cmd: >
-      helm upgrade --install ai501-student-content .
+      {{ ocp4_workload_ai501_helm }} upgrade --install ai501-student-content .
       --namespace ai501 --create-namespace
       --timeout={{ ocp4_workload_ai501_helm_timeout }}
       --set cluster_domain={{ ocp4_workload_ai501_apps_domain }}
