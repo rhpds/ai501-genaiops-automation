@@ -9,7 +9,7 @@
     state: directory
     mode: "0755"
 
-- name: Install helm if not present
+- name: Install Helm
   ansible.builtin.include_tasks: install_helm.yml
 
 - name: Get the OpenShift console route to discover apps domain
@@ -36,19 +36,79 @@
 # Workload deployment
 # =============================================================================
 
+- name: Pin NVIDIA GPU driver version
+  when: ocp4_workload_ai501_nvidia_driver_version | length > 0
+  block:
+    - name: Wait for the GPU ClusterPolicy
+      kubernetes.core.k8s_info:
+        api_version: nvidia.com/v1
+        kind: ClusterPolicy
+      register: r_clusterpolicy
+      until: r_clusterpolicy.resources | default([]) | length > 0
+      retries: 60
+      delay: 10
+      failed_when: false
+
+    - name: Set driver version on the ClusterPolicy
+      when:
+        - r_clusterpolicy.resources | default([]) | length > 0
+        - (r_clusterpolicy.resources[0].spec.driver.version | default('')) != ocp4_workload_ai501_nvidia_driver_version
+      block:
+        - name: Patch ClusterPolicy driver
+          kubernetes.core.k8s:
+            state: present
+            merge_type: merge
+            definition:
+              apiVersion: nvidia.com/v1
+              kind: ClusterPolicy
+              metadata:
+                name: "{{ r_clusterpolicy.resources[0].metadata.name }}"
+              spec:
+                driver:
+                  repository: nvcr.io/nvidia
+                  image: driver
+                  version: "{{ ocp4_workload_ai501_nvidia_driver_version }}"
+
+        # the driver daemonset uses the OnDelete update strategy
+        - name: Recreate NVIDIA driver pods
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: Pod
+            namespace: nvidia-gpu-operator
+            label_selectors:
+              - app.kubernetes.io/component=nvidia-driver
+
 - name: Clone deploy-lab git repository
   ansible.builtin.command:
-    cmd: "git clone {{ ocp4_workload_ai501_deploy_lab_repo }}"
+    cmd: >-
+      git clone --branch {{ ocp4_workload_ai501_deploy_lab_ref }} --depth 1
+      {{ ocp4_workload_ai501_deploy_lab_repo }}
     chdir: "/tmp/{{ guid }}/"
     creates: "/tmp/{{ guid }}/deploy-lab"
+
+- name: Build user tooling namespace list for ArgoCD
+  ansible.builtin.set_fact:
+    ocp4_workload_ai501_namespace_list: >-
+      {{ range(1, ocp4_workload_ai501_num_users | int + 1)
+         | map('regex_replace', '^(.*)$', 'user\1-toolings')
+         | join(',') }}
+
+# Passed as a values file: commas in --set values need escaping
+- name: Write ai501-base values
+  ansible.builtin.copy:
+    dest: "/tmp/{{ guid }}/ai501-base-values.yaml"
+    mode: "0644"
+    content: |
+      argocdClusterConfigNamespaces: "{{ ocp4_workload_ai501_namespace_list }}"
 
 - name: Install ai501-base Helm chart (operators)
   ansible.builtin.command:
     cmd: "{{ item }}"
     chdir: "/tmp/{{ guid }}/deploy-lab/operators"
   loop:
-    - "helm dep up"
-    - "helm upgrade --install ai501-base . --namespace ai501 --create-namespace --timeout={{ ocp4_workload_ai501_helm_timeout }}"
+    - "{{ ocp4_workload_ai501_helm }} dependency update"
+    - "{{ ocp4_workload_ai501_helm }} upgrade --install ai501-base . --namespace ai501 --create-namespace -f /tmp/{{ guid }}/ai501-base-values.yaml --timeout={{ ocp4_workload_ai501_helm_timeout }}"
   register: r_ai501_base
   until: r_ai501_base.rc == 0
   retries: 3
@@ -68,6 +128,13 @@
     - openshift-operators
     - redhat-ods-operator
     - openshift-operators-redhat
+    - openshift-logging
+    - openshift-gitops-operator
+    - openshift-opentelemetry-operator
+    - openshift-tempo-operator
+    - keycloak
+    - gitea-operator
+    - kuadrant-system
   retries: 30
   delay: 10
   until: >
@@ -80,17 +147,63 @@
      selectattr('status.phase', 'defined') |
      rejectattr('status.phase', 'equalto', 'Succeeded') | list | length == 0)
 
+- name: Wait for OpenShift Pipelines and GitOps console plugins
+  kubernetes.core.k8s_info:
+    api_version: console.openshift.io/v1
+    kind: ConsolePlugin
+    name: "{{ item }}"
+  register: r_console_plugins
+  loop:
+    - pipelines-console-plugin
+    - gitops-plugin
+  until: r_console_plugins.resources | default([]) | length > 0
+  retries: 30
+  delay: 10
+
+- name: Get console operator configuration
+  kubernetes.core.k8s_info:
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+  register: r_console_operator
+
+- name: Enable OpenShift Pipelines and GitOps console plugins
+  kubernetes.core.k8s:
+    state: present
+    merge_type: merge
+    definition:
+      apiVersion: operator.openshift.io/v1
+      kind: Console
+      metadata:
+        name: cluster
+      spec:
+        plugins: >-
+          {{ (r_console_operator.resources[0].spec.plugins | default([])
+              + ['pipelines-console-plugin', 'gitops-plugin']) | unique }}
+
 - name: Install ai501-toolings Helm chart
   ansible.builtin.command:
     cmd: "{{ item }}"
     chdir: "/tmp/{{ guid }}/deploy-lab/toolings"
   loop:
-    - "helm dep up"
-    - "helm upgrade --install ai501-toolings . --namespace ai501 --timeout={{ ocp4_workload_ai501_helm_timeout }}"
+    - "{{ ocp4_workload_ai501_helm }} dependency update"
+    - "{{ ocp4_workload_ai501_helm }} upgrade --install ai501-toolings . --namespace ai501 --timeout={{ ocp4_workload_ai501_helm_timeout }}"
   register: r_ai501_toolings
   until: r_ai501_toolings.rc == 0
   ignore_errors: true
   retries: 5
+  delay: 10
+
+# RHOAI 3.6 only deploys its monitoring stack (Prometheus, OTel collector,
+# Tempo) when metrics/traces storage is configured on the DSCI
+- name: Wait for the operator-created DSCInitialization
+  kubernetes.core.k8s_info:
+    api_version: dscinitialization.opendatahub.io/v2
+    kind: DSCInitialization
+    name: default-dsci
+  register: r_dsci
+  until: r_dsci.resources | default([]) | length > 0
+  retries: 30
   delay: 10
 
 - name: Patch DSCInitialization for tracing and monitoring configuration
@@ -98,7 +211,7 @@
     state: present
     merge_type: merge
     definition:
-      apiVersion: dscinitialization.opendatahub.io/v1
+      apiVersion: dscinitialization.opendatahub.io/v2
       kind: DSCInitialization
       metadata:
         name: default-dsci
@@ -126,41 +239,50 @@
 
 - name: Wait for DataScienceCluster to become Ready
   kubernetes.core.k8s_info:
-    api_version: datasciencecluster.opendatahub.io/v1
+    api_version: datasciencecluster.opendatahub.io/v3
     kind: DataScienceCluster
   register: r_dsc
   until: >
     r_dsc.resources | length > 0 and
     (
-      r_dsc.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready')
+      r_dsc.resources[0].status.conditions | default([])
+                                           | selectattr('type', 'equalto', 'Ready')
                                            | selectattr('status', 'equalto', 'True')
                                            | list
     ) | length > 0
-  retries: 10
+  retries: 30
   delay: 30
 
-- name: Apply ConfigMap for user workload monitoring
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: ConfigMap
-      metadata:
-        name: user-workload-monitoring-config
-        namespace: openshift-user-workload-monitoring
-      data:
-        config.yaml: |
-          prometheus:
-            logLevel: debug
-            retention: 15d
-          alertmanager:
-            enabled: true
-            enableAlertmanagerConfig: true
+- name: Wait for the data-science OTel collector
+  kubernetes.core.k8s_info:
+    api_version: opentelemetry.io/v1beta1
+    kind: OpenTelemetryCollector
+    name: data-science-collector
+    namespace: redhat-ods-monitoring
+  register: r_ds_collector
+  until: r_ds_collector.resources | default([]) | length > 0
+  retries: 30
+  delay: 10
+
+# default 256Mi is too low with many students sending traces
+- name: Increase data-science OTel collector memory limit
+  kubernetes.core.k8s_json_patch:
+    api_version: opentelemetry.io/v1beta1
+    kind: OpenTelemetryCollector
+    name: data-science-collector
+    namespace: redhat-ods-monitoring
+    patch:
+      - op: replace
+        path: /spec/resources/limits/memory
+        value: 1Gi
+
+# user-workload-monitoring-config is owned by the ai501-base chart
+# (patching it here would make Helm 4 upgrades fail with a field conflict)
 
 - name: Install ai501-student-content Helm chart
   ansible.builtin.command:
     cmd: >
-      helm upgrade --install ai501-student-content .
+      {{ ocp4_workload_ai501_helm }} upgrade --install ai501-student-content .
       --namespace ai501 --create-namespace
       --timeout={{ ocp4_workload_ai501_helm_timeout }}
       --set cluster_domain={{ ocp4_workload_ai501_apps_domain }}
@@ -235,27 +357,30 @@
         label_selectors:
           - app=tekton-pipelines-controller
 
-- name: Configure ArgoCD cluster namespace access for learner toolings
-  block:
-    - name: Build user tooling namespace list
-      ansible.builtin.set_fact:
-        ocp4_workload_ai501_namespace_list: >-
-          {{ range(1, ocp4_workload_ai501_num_users | int + 1)
-             | map('regex_replace', '^(.*)$', 'user\1-toolings')
-             | join(',') }}
+# deploy-lab pins its own operators (Manual approval + approver job). Freeze the
+# operators installed by other workloads (cert-manager, NFD, NVIDIA GPU) too,
+# so no OLM update can change the lab during a delivery.
+- name: Get all operator Subscriptions
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+  register: r_all_subscriptions
 
-    - name: Patch OpenShift GitOps Operator subscription with namespace list
-      kubernetes.core.k8s_json_patch:
-        api_version: operators.coreos.com/v1alpha1
-        kind: Subscription
-        name: openshift-gitops-operator
-        namespace: openshift-gitops-operator
-        patch:
-          - op: add
-            path: /spec/config/env/1
-            value:
-              name: ARGOCD_CLUSTER_CONFIG_NAMESPACES
-              value: "{{ ocp4_workload_ai501_namespace_list }}"
+- name: Set every Subscription to Manual install plan approval
+  kubernetes.core.k8s:
+    state: present
+    merge_type: merge
+    definition:
+      apiVersion: operators.coreos.com/v1alpha1
+      kind: Subscription
+      metadata:
+        name: "{{ item.metadata.name }}"
+        namespace: "{{ item.metadata.namespace }}"
+      spec:
+        installPlanApproval: Manual
+  loop: "{{ r_all_subscriptions.resources | selectattr('spec.installPlanApproval', 'equalto', 'Automatic') | list }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
 
 # =============================================================================
 # Report provision data - formerly post_workload.yml

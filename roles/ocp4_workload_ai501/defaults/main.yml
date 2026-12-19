@@ -5,12 +5,31 @@ ocp4_workload_ai501_num_users: "{{ num_users | default(5) }}"
 # Dynamically generated common password for learners
 ocp4_workload_ai501_user_password: "{{ common_password | default('thisisthepassword')  }}"
 
-# Deploy-lab git repository and version to clone
+# Deploy-lab git repository to clone
 ocp4_workload_ai501_deploy_lab_repo: https://github.com/rhoai-genaiops/deploy-lab.git
+
+# Deploy-lab git ref (branch or tag) to clone.
+# This is a NEW variable on purpose: agnosticv common.yaml sets
+# ocp4_workload_ai501_deploy_lab_repo_version: main for every catalog item,
+# which would override a role default. Point this at a deploy-lab release tag
+# before cutting an automation release.
+ocp4_workload_ai501_deploy_lab_ref: ocp5-rhoai36
+
+# DEPRECATED / unused - kept because agnosticv still sets it.
 ocp4_workload_ai501_deploy_lab_repo_version: main
 
-# Helm install/upgrade timeout (applied to all chart installs)
-ocp4_workload_ai501_helm_timeout: 20m
+# NVIDIA driver version pinned on the GPU ClusterPolicy ("" keeps the operator
+# default). On OpenShift 5 / RHCOS 10 the GPU operator v26.7 default driver
+# (595.91.07) crash-loops ("modprobe i2c_core"); 620.70.10 works.
+ocp4_workload_ai501_nvidia_driver_version: "620.70.10"
+
+# Helm version installed into /tmp/<guid>/bin and used for all chart installs
+# (deploy-lab is tested with Helm 4)
+ocp4_workload_ai501_helm_version: v4.3.2
+
+# Helm install/upgrade timeout (applied to all chart installs).
+# ai501-base waits for its installplan-approver hook job (up to 25m).
+ocp4_workload_ai501_helm_timeout: 30m
 
 # Lab instructions URL reported to users at provision end
 ocp4_workload_ai501_lab_instructions_url: https://rhoai-genaiops.github.io/lab-instructions/

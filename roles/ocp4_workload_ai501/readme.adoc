@@ -6,14 +6,25 @@ See `defaults/main.yml` for all variables and their descriptions.
 
 == What this role does
 
-. Installs the `ai501-base` Helm chart (RHOAI and supporting operators)
+. Pins the NVIDIA GPU driver version on the ClusterPolicy (`ocp4_workload_ai501_nvidia_driver_version`)
+. Clones deploy-lab at `ocp4_workload_ai501_deploy_lab_ref` (branch or tag)
+. Installs the `ai501-base` Helm chart (RHOAI, RHCL and supporting operators, ArgoCD cluster namespaces)
 . Waits for all operator CSVs to reach `Succeeded`
+. Enables the OpenShift Pipelines and GitOps console plugins
 . Installs the `ai501-toolings` Helm chart
-. Configures `DSCInitialization` (tracing, monitoring retention)
-. Waits for `DataScienceCluster` to become `Ready`
+. Configures `DSCInitialization` monitoring (metrics + traces storage, required by RHOAI 3.6)
+. Waits for `DataScienceCluster` (v3) to become `Ready`
+. Raises the data-science OTel collector memory limit
 . Configures user workload monitoring
 . Installs the `ai501-student-content` Helm chart for each learner
-. Adds an HTPasswd identity provider (`Students`) to the cluster OAuth
 . Enables the OpenShift image registry default route
 . Disables the Tekton affinity assistant
-. Configures ArgoCD cluster namespaces for each learner's toolings namespace
+
+== deploy-lab version
+
+`ocp4_workload_ai501_deploy_lab_ref` selects the deploy-lab branch or tag. It is a separate
+variable from `ocp4_workload_ai501_deploy_lab_repo_version` because agnosticv sets that one to
+`main` for every catalog item, which would override a role default.
+Before cutting an automation release, point `ocp4_workload_ai501_deploy_lab_ref` at a
+deploy-lab release tag.
+

@@ -1,11 +1,42 @@
 ---
-- name: Check if helm is installed
-  ansible.builtin.shell: /usr/bin/which helm >/dev/null 2>&1
-  register: r_helm_exists
-  ignore_errors: true
-  changed_when: false
+# Install a pinned Helm 4 into the working directory, independent of any helm
+# already present on the host (an existing Helm 3 would otherwise be used).
+# deploy-lab is tested with Helm 4 (server-side apply). x86_64 only.
+- name: Set Helm directory
+  ansible.builtin.set_fact:
+    ocp4_workload_ai501_helm_dir: "/tmp/{{ guid }}/bin"
 
-- name: Install helm via get-helm-3 script
-  ansible.builtin.shell: >
-    curl https://raw.githubusercontent.com/helm/helm/master/scripts/get-helm-3 | bash
-  when: r_helm_exists.rc != 0
+- name: Create Helm directory
+  ansible.builtin.file:
+    path: "{{ ocp4_workload_ai501_helm_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Download Helm {{ ocp4_workload_ai501_helm_version }}
+  ansible.builtin.get_url:
+    url: "https://get.helm.sh/helm-{{ ocp4_workload_ai501_helm_version }}-linux-amd64.tar.gz"
+    checksum: "sha256:https://get.helm.sh/helm-{{ ocp4_workload_ai501_helm_version }}-linux-amd64.tar.gz.sha256sum"
+    dest: "/tmp/{{ guid }}/helm.tar.gz"
+    mode: "0644"
+  register: r_helm_download
+  until: r_helm_download is succeeded
+  retries: 3
+  delay: 10
+
+- name: Extract Helm binary
+  ansible.builtin.unarchive:
+    src: "/tmp/{{ guid }}/helm.tar.gz"
+    dest: "{{ ocp4_workload_ai501_helm_dir }}"
+    remote_src: true
+    include:
+      - "linux-amd64/helm"
+    extra_opts:
+      - --strip-components=1
+
+- name: Set Helm binary path
+  ansible.builtin.set_fact:
+    ocp4_workload_ai501_helm: "{{ ocp4_workload_ai501_helm_dir }}/helm"
+
+- name: Show Helm version
+  ansible.builtin.command: "{{ ocp4_workload_ai501_helm }} version --short"
+  changed_when: false
