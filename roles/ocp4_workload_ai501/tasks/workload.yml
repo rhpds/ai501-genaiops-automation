@@ -357,6 +357,31 @@
         label_selectors:
           - app=tekton-pipelines-controller
 
+# deploy-lab pins its own operators (Manual approval + approver job). Freeze the
+# operators installed by other workloads (cert-manager, NFD, NVIDIA GPU) too,
+# so no OLM update can change the lab during a delivery.
+- name: Get all operator Subscriptions
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+  register: r_all_subscriptions
+
+- name: Set every Subscription to Manual install plan approval
+  kubernetes.core.k8s:
+    state: present
+    merge_type: merge
+    definition:
+      apiVersion: operators.coreos.com/v1alpha1
+      kind: Subscription
+      metadata:
+        name: "{{ item.metadata.name }}"
+        namespace: "{{ item.metadata.namespace }}"
+      spec:
+        installPlanApproval: Manual
+  loop: "{{ r_all_subscriptions.resources | selectattr('spec.installPlanApproval', 'equalto', 'Automatic') | list }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+
 # =============================================================================
 # Report provision data - formerly post_workload.yml
 # =============================================================================

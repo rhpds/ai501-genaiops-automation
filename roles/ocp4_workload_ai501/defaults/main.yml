@@ -27,8 +27,9 @@ ocp4_workload_ai501_nvidia_driver_version: "620.70.10"
 # (deploy-lab is tested with Helm 4)
 ocp4_workload_ai501_helm_version: v4.3.2
 
-# Helm install/upgrade timeout (applied to all chart installs)
-ocp4_workload_ai501_helm_timeout: 20m
+# Helm install/upgrade timeout (applied to all chart installs).
+# ai501-base waits for its installplan-approver hook job (up to 25m).
+ocp4_workload_ai501_helm_timeout: 30m
 
 # Lab instructions URL reported to users at provision end
 ocp4_workload_ai501_lab_instructions_url: https://rhoai-genaiops.github.io/lab-instructions/
