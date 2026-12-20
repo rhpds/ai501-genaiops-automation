@@ -177,6 +177,24 @@
      selectattr('status.phase', 'defined') |
      rejectattr('status.phase', 'equalto', 'Succeeded') | list | length == 0)
 
+# The OpenTelemetry operator checks for cert-manager only when its pods start,
+# and on a freshly installed cluster that check fails and sticks ("Cert-Manager
+# is not available to the operator"). RHOAI 3.6's data-science-collector uses
+# target-allocator mTLS via cert-manager, so the OTel webhook would reject it
+# and RHOAI monitoring would never become Ready. Restart the operator pods once
+# everything is installed and verify detection (one retry).
+- name: Restart the OpenTelemetry operator so it detects cert-manager
+  block:
+    - name: Restart the OpenTelemetry operator (attempt 1)
+      ansible.builtin.include_tasks: restart_otel_operator.yml
+  rescue:
+    - name: Wait before retrying the OpenTelemetry operator restart
+      ansible.builtin.pause:
+        seconds: 30
+
+    - name: Restart the OpenTelemetry operator (attempt 2)
+      ansible.builtin.include_tasks: restart_otel_operator.yml
+
 - name: Wait for OpenShift Pipelines and GitOps console plugins
   kubernetes.core.k8s_info:
     api_version: console.openshift.io/v1

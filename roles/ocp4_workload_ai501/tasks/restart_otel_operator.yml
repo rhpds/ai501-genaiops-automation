@@ -1,0 +1,51 @@
+---
+# One restart of the OpenTelemetry operator pods plus a check that every new
+# pod detected cert-manager. Included from workload.yml (with one retry).
+- name: Delete the OpenTelemetry operator pods
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Pod
+    namespace: openshift-opentelemetry-operator
+    label_selectors:
+      - app.kubernetes.io/name=opentelemetry-operator
+    # Don't wait: the operator recreates pods with the same labels right away.
+    # The next task waits for the replacements (no terminating pods left).
+    wait: false
+
+- name: Wait for the new OpenTelemetry operator pods to be ready
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: openshift-opentelemetry-operator
+    label_selectors:
+      - app.kubernetes.io/name=opentelemetry-operator
+  register: r_otel_pods
+  until: >-
+    r_otel_pods.resources | default([]) | length > 0 and
+    (r_otel_pods.resources | selectattr('metadata.deletionTimestamp', 'defined') | list | length == 0) and
+    (r_otel_pods.resources | map(attribute='status.containerStatuses', default=[]) | flatten
+       | rejectattr('ready') | list | length == 0) and
+    (r_otel_pods.resources | map(attribute='status.containerStatuses', default=[]) | flatten | length > 0)
+  retries: 60
+  delay: 10
+
+- name: Read the OpenTelemetry operator pod logs
+  kubernetes.core.k8s_log:
+    namespace: openshift-opentelemetry-operator
+    name: "{{ item.metadata.name }}"
+  loop: "{{ r_otel_pods.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  register: r_otel_logs
+  until: "'Cert-Manager is' in r_otel_logs.log"
+  retries: 12
+  delay: 10
+
+- name: Fail if an OpenTelemetry operator pod did not detect cert-manager
+  ansible.builtin.fail:
+    msg: "{{ item.item.metadata.name }} does not detect cert-manager"
+  when: "'Cert-Manager is available' not in item.log"
+  loop: "{{ r_otel_logs.results }}"
+  loop_control:
+    label: "{{ item.item.metadata.name }}"
