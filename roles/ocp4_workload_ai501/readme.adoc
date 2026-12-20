@@ -11,6 +11,7 @@ See `defaults/main.yml` for all variables and their descriptions.
 . Clones deploy-lab at `ocp4_workload_ai501_deploy_lab_ref` (branch or tag)
 . Installs the `ai501-base` Helm chart (RHOAI, RHCL and supporting operators, ArgoCD cluster namespaces)
 . Waits for all operator CSVs to reach `Succeeded`
+. Restarts the OpenTelemetry operator so it detects cert-manager (needed by RHOAI monitoring)
 . Enables the OpenShift Pipelines and GitOps console plugins
 . Installs the `ai501-toolings` Helm chart
 . Configures `DSCInitialization` monitoring (metrics + traces storage, required by RHOAI 3.6)
